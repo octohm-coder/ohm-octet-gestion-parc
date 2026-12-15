@@ -1,0 +1,15 @@
+# Données personnelles : ne jamais publier
+parc.db
+config.json
+config.json.tmp
+photos/
+sauvegardes/
+outils_portables/
+erreurs.log
+
+# Python / compilation
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
