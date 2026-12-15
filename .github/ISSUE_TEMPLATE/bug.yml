@@ -1,0 +1,66 @@
+name: "🐞 Signaler un bug / Report a bug"
+description: "Quelque chose ne fonctionne pas comme prévu. / Something doesn't work as expected."
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci de prendre le temps de signaler ce problème ! Vous pouvez écrire en français ou en anglais.
+        Thanks for taking the time to report this! You can write in French or English.
+
+        ⚠️ **N'envoyez jamais vos données** (`parc.db`, `config.json`, photos) : elles contiennent des informations sur vos clients.
+        ⚠️ **Never attach your data** (`parc.db`, `config.json`, photos): they contain your customers' information.
+  - type: textarea
+    id: description
+    attributes:
+      label: "Que se passe-t-il ? / What happens?"
+      description: "Décrivez le problème. / Describe the problem."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Comment le reproduire ? / How to reproduce it?"
+      placeholder: |
+        1. Ouvrir l'onglet « Machines » / Open the "Devices" tab
+        2. Cliquer sur… / Click on…
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Résultat attendu / Expected result"
+  - type: input
+    id: version
+    attributes:
+      label: "Version"
+      description: "Menu Aide → À propos / Help menu → About"
+      placeholder: "1.0.1 alpha"
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: "Comment lancez-vous le logiciel ? / How do you run it?"
+      options:
+        - "GestionParc.exe"
+        - "python gestion_parc.py"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: "Système / OS"
+      placeholder: "Windows 11 23H2"
+  - type: dropdown
+    id: language
+    attributes:
+      label: "Langue de l'interface / Interface language"
+      options: ["Français", "English", "Español", "Deutsch", "Italiano"]
+  - type: textarea
+    id: log
+    attributes:
+      label: "Contenu de erreurs.log (si présent) / Content of erreurs.log (if any)"
+      description: "Le fichier se trouve à côté du logiciel. / The file is next to the software."
+      render: text

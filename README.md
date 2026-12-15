@@ -1,8 +1,17 @@
 # Ohm & Octet — Gestion de Parc Informatique / IT Asset Management
 
-**Version 1.0.1 alpha** · [Français](#français) · [English](#english)
+[![Licence GPL v3](https://img.shields.io/badge/licence-GPL--3.0-1f7a4d)](LICENSE)
+[![Dernière version](https://img.shields.io/github/v/release/octohm-coder/ohm-octet-gestion-parc?include_prereleases&label=version&color=1f7a4d)](https://github.com/octohm-coder/ohm-octet-gestion-parc/releases)
+[![Téléchargements](https://img.shields.io/github/downloads/octohm-coder/ohm-octet-gestion-parc/total?label=t%C3%A9l%C3%A9chargements&color=1f7a4d)](https://github.com/octohm-coder/ohm-octet-gestion-parc/releases)
+![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows)
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![5 langues](https://img.shields.io/badge/langues-FR%20%C2%B7%20EN%20%C2%B7%20ES%20%C2%B7%20DE%20%C2%B7%20IT-555)
+
+**Version 1.0.1 alpha** · [Français](#français) · [English](#english) · [Nouveautés / Changelog](CHANGELOG.md)
 
 Contact : contact@octohm.net · Site : https://www.octohm.net
+
+![Démonstration : clients, machines, interventions, contrats et maintenance](docs/captures/demo.gif)
 
 ---
 
@@ -89,6 +98,10 @@ pyinstaller --onefile --windowed --name GestionParc gestion_parc.py
 
 L'exécutable est généré dans `dist/`. Placez `parc.db`, `config.json` et les autres dossiers à côté de lui.
 
+### Retours et questions
+
+Un bug, une idée ? [Ouvrez un signalement](https://github.com/octohm-coder/ohm-octet-gestion-parc/issues/new/choose). Une question d'utilisation ? Passez par les [Discussions](https://github.com/octohm-coder/ohm-octet-gestion-parc/discussions). N'envoyez jamais vos données (`parc.db`, `config.json`).
+
 ### Licence
 
 Logiciel libre sous licence **[GNU GPL v3](LICENSE)** (ou toute version ultérieure). Vous pouvez l'utiliser, y compris à titre professionnel, l'étudier, le modifier et le redistribuer. Toute version modifiée que vous distribuez doit rester sous la même licence, avec son code source. Le logiciel est fourni sans garantie.
@@ -109,9 +122,7 @@ Desktop application for tracking an IT fleet: **customers, devices, service call
 
 ### Screenshots
 
-*Sample data, interface shown in French (5 languages available).* See the [French section](#captures-décran) for all screens.
-
-![Devices: inventory per customer, warranties and statuses](docs/captures/02-machines.png)
+*Sample data, interface shown in French (5 languages available).* The animation at the top of this page shows every tab; see the [French section](#captures-décran) for full-size screenshots.
 
 ### Features
 
@@ -175,6 +186,10 @@ pyinstaller --onefile --windowed --name GestionParc gestion_parc.py
 ```
 
 The executable is generated in `dist/`. Place `parc.db`, `config.json` and the other folders next to it.
+
+### Feedback and questions
+
+Found a bug or have an idea? [Open an issue](https://github.com/octohm-coder/ohm-octet-gestion-parc/issues/new/choose). Usage question? Use [Discussions](https://github.com/octohm-coder/ohm-octet-gestion-parc/discussions). Never attach your data (`parc.db`, `config.json`).
 
 ### License
 

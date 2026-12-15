@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "💬 Poser une question / Ask a question"
+    url: https://github.com/octohm-coder/ohm-octet-gestion-parc/discussions
+    about: "Pour l'aide à l'utilisation et les échanges. / For usage help and discussion."
+  - name: "✉️ Contact"
+    url: https://www.octohm.net
+    about: "Contacter Ohm & Octet directement. / Contact Ohm & Octet directly."

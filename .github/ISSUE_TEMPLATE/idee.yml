@@ -1,0 +1,28 @@
+name: "💡 Proposer une idée / Suggest an idea"
+description: "Une nouvelle fonctionnalité ou une amélioration. / A new feature or an improvement."
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci pour votre idée ! Vous pouvez écrire en français ou en anglais.
+        Thanks for your idea! You can write in French or English.
+  - type: textarea
+    id: need
+    attributes:
+      label: "Quel besoin ? / What need?"
+      description: "Ce qui vous manque ou vous fait perdre du temps aujourd'hui. / What is missing or slows you down today."
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: "Votre idée / Your idea"
+      description: "Comment le logiciel pourrait-il vous aider ? / How could the software help?"
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: "Contexte / Context"
+      description: "Votre activité, le nombre de clients ou de machines… (facultatif) / Your business, number of customers or devices… (optional)"
