@@ -7,17 +7,17 @@
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![5 langues](https://img.shields.io/badge/langues-FR%20%C2%B7%20EN%20%C2%B7%20ES%20%C2%B7%20DE%20%C2%B7%20IT-555)
 
-**Version 1.0.1 alpha** · [Français](#français) · [English](#english) · [Nouveautés / Changelog](CHANGELOG.md)
+**Version 1.1.0 alpha** · [Français](#français) · [English](#english) · [Nouveautés / Changelog](CHANGELOG.md)
 
 Contact : contact@octohm.net · Site : https://www.octohm.net
 
-![Démonstration : clients, machines, interventions, contrats et maintenance](docs/captures/demo.gif)
+![Démonstration : accueil, clients, machines, interventions, planning, contrats et maintenance](docs/captures/demo.gif)
 
 ---
 
 ## Français
 
-Logiciel de bureau pour suivre un parc informatique : **clients, machines, interventions et contrats**. Il détecte les caractéristiques du PC, propose 34 actions de dépannage, exporte en PDF et CSV et sauvegarde automatiquement. Les données restent en local (base SQLite), protégées par un mot de passe. Interface en **français, anglais, espagnol, allemand et italien**.
+Logiciel de bureau pour suivre un parc informatique : **clients, machines, interventions, contrats et maintenance préventive**. Un tableau de bord résume chaque matin ce qui est à faire. Il détecte les caractéristiques du PC, propose 34 actions de dépannage, exporte en PDF et CSV et sauvegarde automatiquement. Les données restent en local (base SQLite), protégées par un mot de passe. Interface en **français, anglais, espagnol, allemand et italien**.
 
 > **Alpha** : le logiciel est complet mais encore jeune. Il est conçu pour Windows ; sous Linux, les actions de maintenance propres à Windows ne s'appliquent pas. Les retours sont les bienvenus.
 
@@ -27,24 +27,31 @@ Logiciel de bureau pour suivre un parc informatique : **clients, machines, inter
 
 *Données fictives.*
 
-![Machines : parc par client, garanties et statuts](docs/captures/02-machines.png)
+![Accueil : interventions en cours, pannes, échéances et maintenances en retard](docs/captures/00-accueil.png)
 
-| Clients | Interventions |
+| Planning (maintenance préventive) | Interventions (horaires et durée) |
 |---|---|
-| ![Clients](docs/captures/01-clients.png) | ![Interventions](docs/captures/03-interventions.png) |
+| ![Planning](docs/captures/04-planning.png) | ![Interventions](docs/captures/03-interventions.png) |
+| **Machines** | **Clients** |
+| ![Machines : parc par client, garanties et statuts](docs/captures/02-machines.png) | ![Clients](docs/captures/01-clients.png) |
 | **Contrats** | **Maintenance** |
-| ![Contrats](docs/captures/04-contrats.png) | ![Maintenance : 34 actions de dépannage](docs/captures/05-maintenance.png) |
+| ![Contrats](docs/captures/05-contrats.png) | ![Maintenance : 34 actions de dépannage](docs/captures/06-maintenance.png) |
+| **Bon d'intervention (PDF à faire signer)** | |
+| [![Bon d'intervention](docs/captures/07-bon-intervention.png)](docs/exemple-bon-intervention.pdf) | |
 
 ### Fonctionnalités
 
+- **Accueil** : un tableau de bord avec les interventions en cours, les machines en panne, les échéances des 30 prochains jours et les maintenances en retard ; un clic ouvre la fiche concernée.
+- **Planning** : tâches de maintenance préventive récurrentes (chaque semaine, mois, trimestre, semestre ou année) pour une machine ou tout le parc d'un client. « Marquer comme faite » calcule la prochaine échéance et peut enregistrer l'intervention.
+- **Bon d'intervention PDF** : client, machine, heures d'arrivée et de départ, durée, problème, travaux réalisés, pièces utilisées, et cases de signature du technicien et du client.
 - **Clients** : coordonnées, notes, fiche PDF complète (machines, interventions, contrats).
 - **Machines** : type, marque, modèle, n° de série, dates d'achat et de garantie, statut, caractéristiques, photo.
-- **Interventions** : historique par machine (date, type, technicien, description, statut).
+- **Interventions** : historique par machine (date, horaires et durée, type, technicien, problème, travaux réalisés, pièces, statut).
 - **Contrats** : référence, type, dates de début et de fin.
 - **Maintenance** : 34 actions de dépannage réparties en 7 catégories (réseau, système, performances, sécurité, diagnostic avancé, applications, informations système). Elles s'exécutent en arrière-plan, sont annulables, et peuvent journaliser automatiquement une intervention. Les actions sensibles demandent une confirmation et les droits administrateur.
 - **Outils portables** : un dossier par catégorie ; tout `.exe` déposé apparaît comme un bouton « Lancer ».
 - **Infos PC** : système, matériel, réseau, stockage, logiciels installés ; ajout de l'ordinateur au parc en un clic.
-- **Alertes** : garanties et contrats arrivant à échéance sous 30 jours.
+- **Alertes** : garanties et contrats arrivant à échéance sous 30 jours, affichés sur l'accueil.
 - **Export CSV** (compatible Excel en version française) et **fiche PDF** client.
 - **Sauvegardes** : une copie automatique par jour, une avant chaque migration de la base et avant chaque suppression ; sauvegarde manuelle en ZIP (base + photos).
 - **5 langues**, modifiables à tout moment sans redémarrer.
@@ -114,7 +121,7 @@ Le nom « Ohm & Octet » et son logo identifient le projet.
 
 ## English
 
-Desktop application for tracking an IT fleet: **customers, devices, service calls and contracts**. It detects the PC's specifications, offers 34 troubleshooting actions, exports to PDF and CSV, and backs up automatically. Data stays local (SQLite database), protected by a password. Interface in **French, English, Spanish, German and Italian**.
+Desktop application for tracking an IT fleet: **customers, devices, service calls, contracts and preventive maintenance**. A dashboard shows what needs doing at a glance. It detects the PC's specifications, offers 34 troubleshooting actions, exports to PDF and CSV, and backs up automatically. Data stays local (SQLite database), protected by a password. Interface in **French, English, Spanish, German and Italian**.
 
 > **Alpha**: the software is feature-complete but still young. It is designed for Windows; on Linux, the Windows-specific maintenance actions do not apply. Feedback is welcome.
 
@@ -126,14 +133,17 @@ Desktop application for tracking an IT fleet: **customers, devices, service call
 
 ### Features
 
+- **Home**: a dashboard with open service calls, faulty devices, due dates within 30 days and overdue maintenance; one click opens the related record.
+- **Schedule**: recurring preventive maintenance tasks (weekly, monthly, quarterly, half-yearly or yearly) for one device or a customer's whole fleet. "Mark as done" computes the next due date and can log the service call.
+- **Service report PDF**: customer, device, arrival and departure times, duration, problem, work carried out, parts used, and signature boxes for the technician and the customer ([example](docs/exemple-bon-intervention.pdf), in French).
 - **Customers**: contact details, notes, full PDF sheet (devices, service calls, contracts).
 - **Devices**: type, brand, model, serial number, purchase and warranty dates, status, specifications, photo.
-- **Service calls**: history per device (date, type, technician, description, status).
+- **Service calls**: history per device (date, times and duration, type, technician, problem, work carried out, parts, status).
 - **Contracts**: reference, type, start and end dates.
 - **Maintenance**: 34 troubleshooting actions in 7 categories (network, system, performance, security, advanced diagnostics, applications, system information). They run in the background, can be cancelled, and can automatically log a service call. Sensitive actions ask for confirmation and require administrator rights.
 - **Portable tools**: one folder per category; any `.exe` placed there appears as a "Launch" button.
 - **PC info**: system, hardware, network, storage, installed software; add the computer to the inventory in one click.
-- **Alerts**: warranties and contracts expiring within 30 days.
+- **Alerts**: warranties and contracts expiring within 30 days, shown on the home tab.
 - **CSV export** (Excel-friendly) and customer **PDF sheet**.
 - **Backups**: one automatic copy per day, one before each database migration and before each deletion; manual ZIP backup (database + photos).
 - **5 languages**, switchable at any time without restarting.

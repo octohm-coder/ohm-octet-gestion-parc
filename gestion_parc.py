@@ -62,6 +62,7 @@ from xml.sax.saxutils import escape as xml_escape
 from datetime import datetime, date
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog
+import tkinter.font as tkfont
 
 try:
     from PIL import Image, ImageTk
@@ -270,7 +271,8 @@ _install_translation_hooks()
 
 APP_NAME = "Ohm & Octet"                      # marque (titres des fenêtres et des messages)
 PRODUCT_NAME = "Gestion de Parc Informatique"  # nom du logiciel
-APP_VERSION = "1.0.1 alpha"
+APP_VERSION = "1.1.0 alpha"
+BRAND_SHORT = "O&O"                            # marque courte (bandeau d'en-tête)
 BRAND_EMAIL = "contact@octohm.net"
 BRAND_URL = "https://www.octohm.net"
 
@@ -2966,9 +2968,14 @@ TYPES_MACHINE = ["PC fixe", "PC portable", "Serveur", "Imprimante", "Écran", "R
 TYPES_INTERVENTION = ["Panne", "Maintenance", "Installation", "Mise à jour", "Autre"]
 STATUTS_INTERVENTION = ["En cours", "Résolu", "En attente de pièce"]
 TYPES_CONTRAT = ["Maintenance préventive", "Support illimité", "Support à la carte", "Contrat de service", "Autre"]
+# Maintenance préventive : fréquence d'une tâche planifiée -> (semaines, mois) à ajouter pour la prochaine échéance
+FREQUENCES_TACHE = ["Toutes les semaines", "Tous les mois", "Tous les 3 mois", "Tous les 6 mois", "Tous les ans"]
+_FREQUENCE_PAS = {"Toutes les semaines": (1, 0), "Tous les mois": (0, 1), "Tous les 3 mois": (0, 3),
+                  "Tous les 6 mois": (0, 6), "Tous les ans": (0, 12)}
 # Valeurs stockées en base : toujours en français ; seul leur affichage est traduit (voir canon() / tr()).
 ENUM_VALUES.extend(dict.fromkeys(STATUTS_MACHINE + TYPES_MACHINE + TYPES_INTERVENTION +
-                                 STATUTS_INTERVENTION + TYPES_CONTRAT + ["Tous", "Toutes", "Aucune"]))
+                                 STATUTS_INTERVENTION + TYPES_CONTRAT + FREQUENCES_TACHE +
+                                 ["Tous", "Toutes", "Aucune", "Toutes les machines du client"]))
 
 
 def _choice_label(value):
@@ -3029,6 +3036,81 @@ def display_date(iso_text):
     """Comme local_date, mais une date absente reste vide (tableaux et formulaires).
     La base garde toujours le format ISO AAAA-MM-JJ ; seul l'affichage change."""
     return local_date(iso_text) if iso_text else ""
+
+
+def normalize_time(text):
+    """Valide une heure saisie. Retourne (ok, valeur) ; vide = ok.
+    Accepte 9:15, 09:15, 9h15, 9h, 9.15 ; la valeur retournée est au format HH:MM."""
+    value = (text or "").strip().lower().replace(" ", "")
+    if not value:
+        return True, ""
+    m = re.fullmatch(r"(\d{1,2})(?:[:h.](\d{2})?)?", value)
+    if not m:
+        return False, text.strip()
+    hours, minutes = int(m.group(1)), int(m.group(2) or 0)
+    if hours > 23 or minutes > 59:
+        return False, text.strip()
+    return True, f"{hours:02d}:{minutes:02d}"
+
+
+def minutes_between(start, end):
+    """Durée en minutes entre deux heures HH:MM ; None si l'une manque ou si la fin précède le début."""
+    try:
+        h1, m1 = map(int, start.split(":"))
+        h2, m2 = map(int, end.split(":"))
+    except (AttributeError, ValueError):
+        return None
+    total = (h2 * 60 + m2) - (h1 * 60 + m1)
+    return total if total >= 0 else None
+
+
+def format_duration(minutes):
+    """90 -> « 1 h 30 » ; None -> « »."""
+    if minutes is None:
+        return ""
+    return f"{minutes // 60} h {minutes % 60:02d}"
+
+
+def intervention_duration(row):
+    """Durée affichable d'une intervention (ligne de la base), ou « » sans horaires complets."""
+    keys = row.keys() if hasattr(row, "keys") else row
+    if "heure_debut" not in keys:
+        return ""
+    return format_duration(minutes_between(row["heure_debut"] or "", row["heure_fin"] or ""))
+
+
+def add_months(day, months):
+    """Ajoute des mois à une date ; le 31 janvier + 1 mois donne le 28 (ou 29) février."""
+    month_index = day.month - 1 + months
+    year, month = day.year + month_index // 12, month_index % 12 + 1
+    for last_day in (31, 30, 29, 28):
+        try:
+            return date(year, month, min(day.day, last_day))
+        except ValueError:
+            continue
+
+
+def next_due_date(done_iso, frequence):
+    """Prochaine échéance d'une tâche faite le `done_iso` (AAAA-MM-JJ), selon sa fréquence."""
+    done = datetime.strptime(done_iso, "%Y-%m-%d").date()
+    weeks, months = _FREQUENCE_PAS.get(frequence, (0, 1))
+    if weeks:
+        return date.fromordinal(done.toordinal() + 7 * weeks).isoformat()
+    return add_months(done, months).isoformat()
+
+
+def bon_number(intervention):
+    """Numéro du bon d'intervention : année de l'intervention + numéro (ex. 2026-0042)."""
+    year = (intervention["date_intervention"] or "")[:4]
+    return f"{year if year.isdigit() else date.today().year}-{intervention['id']:04d}"
+
+
+def days_until(iso_text, today=None):
+    """Nombre de jours entre aujourd'hui et la date ISO (négatif si elle est passée) ; None si illisible."""
+    try:
+        return (datetime.strptime(iso_text, "%Y-%m-%d").date() - (today or date.today())).days
+    except (TypeError, ValueError):
+        return None
 
 
 def detect_system_language():
@@ -3182,7 +3264,7 @@ def rotate_backups(prefix, keep=10):
 
 # 1 = base de la v1.0 · 2 = v1.1 (table meta + numéro de version suivi). À incrémenter à chaque
 # changement de structure ; _migrate_schema() ne fait que AJOUTER (jamais supprimer/renommer).
-DB_SCHEMA_VERSION = 2
+DB_SCHEMA_VERSION = 3
 
 class Database:
     def __init__(self, path):
@@ -3281,6 +3363,19 @@ class Database:
             notes TEXT,
             FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE
         );
+
+        CREATE TABLE IF NOT EXISTS taches_maintenance (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            client_id INTEGER NOT NULL,
+            machine_id INTEGER,
+            libelle TEXT NOT NULL,
+            frequence TEXT,
+            prochaine TEXT,
+            derniere TEXT,
+            notes TEXT,
+            FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE,
+            FOREIGN KEY (machine_id) REFERENCES machines(id) ON DELETE CASCADE
+        );
         """)
         self.conn.commit()
         self._migrate_schema()
@@ -3292,6 +3387,12 @@ class Database:
         if "technicien" not in existing_cols:
             cur.execute("ALTER TABLE interventions ADD COLUMN technicien TEXT")
             self.conn.commit()
+
+        # v1.1 : bon d'intervention (horaires, travaux réalisés, pièces utilisées)
+        for col in ("heure_debut", "heure_fin", "travaux", "pieces"):
+            if col not in existing_cols:
+                cur.execute(f"ALTER TABLE interventions ADD COLUMN {col} TEXT")
+        self.conn.commit()
 
         machine_cols = {row["name"] for row in cur.execute("PRAGMA table_info(machines)").fetchall()}
         if "photo_path" not in machine_cols:
@@ -3433,22 +3534,83 @@ class Database:
     # --- Interventions ---
     def add_intervention(self, data):
         cur = self.conn.execute(
-            "INSERT INTO interventions (machine_id, date_intervention, type, description, statut, technicien) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO interventions (machine_id, date_intervention, type, description, statut, technicien, "
+            "heure_debut, heure_fin, travaux, pieces) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (data["machine_id"], data["date_intervention"], data["type"],
-             data["description"], data["statut"], data.get("technicien", ""))
+             data["description"], data["statut"], data.get("technicien", ""),
+             data.get("heure_debut", ""), data.get("heure_fin", ""), data.get("travaux", ""), data.get("pieces", ""))
         )
         self.conn.commit()
         return cur.lastrowid
 
     def update_intervention(self, intervention_id, data):
         self.conn.execute(
-            "UPDATE interventions SET machine_id=?, date_intervention=?, type=?, description=?, statut=?, technicien=? "
-            "WHERE id=?",
+            "UPDATE interventions SET machine_id=?, date_intervention=?, type=?, description=?, statut=?, technicien=?, "
+            "heure_debut=?, heure_fin=?, travaux=?, pieces=? WHERE id=?",
             (data["machine_id"], data["date_intervention"], data["type"],
-             data["description"], data["statut"], data.get("technicien", ""), intervention_id)
+             data["description"], data["statut"], data.get("technicien", ""),
+             data.get("heure_debut", ""), data.get("heure_fin", ""), data.get("travaux", ""), data.get("pieces", ""),
+             intervention_id)
         )
         self.conn.commit()
+
+    def get_intervention_full(self, intervention_id):
+        """Intervention avec sa machine et son client (pour le bon d'intervention)."""
+        return self.conn.execute(
+            "SELECT interventions.*, machines.type AS machine_type, machines.marque, machines.modele, "
+            "machines.numero_serie, machines.fin_garantie, clients.nom AS client_nom, clients.contact_nom, "
+            "clients.telephone, clients.email, clients.adresse "
+            "FROM interventions JOIN machines ON interventions.machine_id = machines.id "
+            "JOIN clients ON machines.client_id = clients.id WHERE interventions.id=?",
+            (intervention_id,)).fetchone()
+
+    # --- Maintenance préventive (tâches planifiées) ---
+    def add_tache(self, data):
+        cur = self.conn.execute(
+            "INSERT INTO taches_maintenance (client_id, machine_id, libelle, frequence, prochaine, derniere, notes) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (data["client_id"], data.get("machine_id"), data["libelle"], data["frequence"],
+             data["prochaine"], data.get("derniere", ""), data.get("notes", "")))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def update_tache(self, tache_id, data):
+        self.conn.execute(
+            "UPDATE taches_maintenance SET client_id=?, machine_id=?, libelle=?, frequence=?, prochaine=?, notes=? "
+            "WHERE id=?",
+            (data["client_id"], data.get("machine_id"), data["libelle"], data["frequence"],
+             data["prochaine"], data.get("notes", ""), tache_id))
+        self.conn.commit()
+
+    def delete_tache(self, tache_id):
+        self.conn.execute("DELETE FROM taches_maintenance WHERE id=?", (tache_id,))
+        self.conn.commit()
+
+    def get_taches(self, client_id=None):
+        query = (
+            "SELECT taches_maintenance.*, clients.nom AS client_nom, machines.marque, machines.modele "
+            "FROM taches_maintenance JOIN clients ON taches_maintenance.client_id = clients.id "
+            "LEFT JOIN machines ON taches_maintenance.machine_id = machines.id")
+        params = []
+        if client_id:
+            query += " WHERE taches_maintenance.client_id = ?"
+            params.append(client_id)
+        query += " ORDER BY taches_maintenance.prochaine, clients.nom"
+        return self.conn.execute(query, params).fetchall()
+
+    def get_tache(self, tache_id):
+        rows = [t for t in self.get_taches() if t["id"] == tache_id]
+        return rows[0] if rows else None
+
+    def mark_tache_done(self, tache_id, done_iso):
+        """Enregistre la tâche comme faite le `done_iso` et la reporte à la période suivante. Retourne la
+        nouvelle échéance (ISO)."""
+        tache = self.get_tache(tache_id)
+        prochaine = next_due_date(done_iso, tache["frequence"])
+        self.conn.execute("UPDATE taches_maintenance SET derniere=?, prochaine=? WHERE id=?",
+                          (done_iso, prochaine, tache_id))
+        self.conn.commit()
+        return prochaine
 
     # --- Contrats ---
     def add_contrat(self, data):
@@ -3540,7 +3702,8 @@ class FormDialog(tk.Toplevel):
     def __init__(self, parent, title, fields, initial=None):
         """
         fields: liste de tuples (clé, label, type)
-            type peut être "text", "textarea", "date", ou une liste (combobox)
+            type peut être "text", "textarea", "textarea_small", "date", une liste (combobox)
+            ou ("timerange", clé_de_fin) : heure de début -> heure de fin, avec la durée calculée
         initial: dict avec valeurs initiales (édition) ou None (création)
         """
         super().__init__(parent)
@@ -3561,9 +3724,14 @@ class FormDialog(tk.Toplevel):
         self._image_new_source = {}  # key -> chemin absolu du nouveau fichier choisi (ou None)
 
         for i, (key, label, ftype) in enumerate(fields):
+            value = initial.get(key, "")
+            if ftype == "check":   # case à cocher : le libellé est à côté de la case
+                var = tk.BooleanVar(value=bool(value))
+                ttk.Checkbutton(frame, text=tr(label), variable=var).grid(row=i, column=1, sticky="w", pady=4)
+                self.vars[key] = var
+                continue
             ttk.Label(frame, text=tr(label) + (" :" if CURRENT_LANG == "fr" else ":")).grid(
                 row=i, column=0, sticky="ne", pady=4, padx=(0, 8))
-            value = initial.get(key, "")
             if ftype == "image":
                 self._image_new_source[key] = None
                 img_frame = ttk.Frame(frame)
@@ -3582,11 +3750,13 @@ class FormDialog(tk.Toplevel):
                 widget = ttk.Combobox(frame, textvariable=var, values=[_choice_label(v) for v in ftype], state="readonly", width=30)
                 widget.grid(row=i, column=1, sticky="w", pady=4)
                 self.vars[key] = var
-            elif ftype == "textarea":
-                widget = tk.Text(frame, width=32, height=4)
+            elif ftype in ("textarea", "textarea_small"):
+                widget = tk.Text(frame, width=32, height=4 if ftype == "textarea" else 2, wrap="word")
                 widget.insert("1.0", value or "")
                 widget.grid(row=i, column=1, sticky="w", pady=4)
                 self.widgets[key] = widget
+            elif isinstance(ftype, tuple) and ftype[0] == "timerange":
+                self._build_timerange(frame, i, key, ftype[1], value, initial.get(ftype[1], ""))
             else:
                 if ftype == "date":
                     value = display_date(value)   # ISO en base, format de la langue à l'écran
@@ -3604,6 +3774,30 @@ class FormDialog(tk.Toplevel):
 
         self.bind("<Return>", self._on_return)
         self.bind("<Escape>", lambda e: self.destroy())
+
+    def _build_timerange(self, frame, row, key_start, key_end, start, end):
+        """Deux heures (arrivée -> départ) sur une ligne, et la durée recalculée à chaque frappe."""
+        line = ttk.Frame(frame)
+        line.grid(row=row, column=1, columnspan=2, sticky="w", pady=4)
+        var_start = tk.StringVar(value=start or "")
+        var_end = tk.StringVar(value=end or "")
+        ttk.Entry(line, textvariable=var_start, width=7).pack(side="left")
+        ttk.Label(line, text="→").pack(side="left", padx=px(5))
+        ttk.Entry(line, textvariable=var_end, width=7).pack(side="left")
+        info = ttk.Label(line, foreground="gray")
+        info.pack(side="left", padx=(px(8), 0))
+
+        def update(*_):
+            ok1, t1 = normalize_time(var_start.get())
+            ok2, t2 = normalize_time(var_end.get())
+            minutes = minutes_between(t1, t2) if ok1 and ok2 else None
+            info.configure(text=tr("durée : {d}", d=format_duration(minutes)) if minutes is not None
+                           else tr("(HH:MM)"))
+        var_start.trace_add("write", update)
+        var_end.trace_add("write", update)
+        update()
+        self.vars[key_start] = var_start
+        self.vars[key_end] = var_end
 
     def _on_return(self, event):
         """Entrée valide le formulaire, sauf dans une zone multi-lignes (où elle ajoute un retour à la ligne)."""
@@ -3632,8 +3826,26 @@ class FormDialog(tk.Toplevel):
     def _on_validate(self):
         data = {}
         for key, label, ftype in self.fields:
-            if ftype == "textarea":
+            if ftype == "check":
+                data[key] = bool(self.vars[key].get())
+            elif ftype in ("textarea", "textarea_small"):
                 data[key] = self.widgets[key].get("1.0", "end").strip()
+            elif isinstance(ftype, tuple) and ftype[0] == "timerange":
+                values = []
+                for k in (key, ftype[1]):
+                    ok, value = normalize_time(self.vars[k].get())
+                    if not ok:
+                        messagebox.showwarning(
+                            APP_NAME, tr("Heure invalide pour « {label} » : {value}\n\n"
+                                         "Format attendu : HH:MM (par exemple 09:15).", label=tr(label), value=value),
+                            parent=self)
+                        return
+                    values.append(value)
+                if values[0] and values[1] and minutes_between(values[0], values[1]) is None:
+                    messagebox.showwarning(APP_NAME, tr("L'heure de départ doit être après l'heure d'arrivée."),
+                                           parent=self)
+                    return
+                data[key], data[ftype[1]] = values
             elif ftype == "image":
                 new_source = self._image_new_source.get(key)
                 if new_source == "__REMOVE__":
@@ -4490,7 +4702,7 @@ class App(tk.Tk):
     def _load_logo_images(self):
         """Charge le logo pour l'icône de fenêtre et les bandeaux titre (garde une référence sur self)."""
         self._logo_icon_img = None
-        self._logo_header_img = None
+        self._logo_small_img = None
         if not PIL_AVAILABLE:
             return
         try:
@@ -4499,28 +4711,39 @@ class App(tk.Tk):
             self.iconphoto(True, self._logo_icon_img)
         except Exception:
             pass
-        try:
-            header_img = get_logo_pil_image("header", max_size=(px(260), px(46)))
-            self._logo_header_img = ImageTk.PhotoImage(header_img)
+        try:   # petite icône du bandeau d'en-tête
+            self._logo_small_img = ImageTk.PhotoImage(get_logo_pil_image("icon", max_size=(px(28), px(28))))
         except Exception:
             pass
 
+    def _brand_font(self, size):
+        """Police étroite et grasse proche de celle du logo (Bahnschrift, livrée avec Windows 10/11)."""
+        families = set(tkfont.families(self))
+        if "Bahnschrift SemiBold Condensed" in families:
+            return ("Bahnschrift SemiBold Condensed", size)
+        if "Bahnschrift" in families:
+            return ("Bahnschrift", size, "bold")
+        return ("Segoe UI", size, "bold")
+
     def _make_header(self, parent, anchor="w"):
-        """Bandeau titre : logo Ohm & Octet (fond vert de la charte) + nom du logiciel."""
-        header = tk.Frame(parent, bg=COLORS["bg_dark"])
+        """Bandeau titre discret : petite icône + « O&O » + nom du logiciel (fond vert de la charte)."""
+        bg = COLORS["bg_dark"]
+        header = tk.Frame(parent, bg=bg)
         header.pack(fill="x", side="top")
-        inner = tk.Frame(header, bg=COLORS["bg_dark"])
-        inner.pack(anchor="center" if anchor == "center" else "w", padx=px(15), pady=px(10))
         centered = anchor == "center"
-        side = "top" if centered else "left"
-        if self._logo_header_img:
-            tk.Label(inner, image=self._logo_header_img, bg=COLORS["bg_dark"]).pack(side=side)
-        else:   # repli sans Pillow : le nom en texte
-            tk.Label(inner, text=APP_NAME, bg=COLORS["bg_dark"], fg="white",
-                     font=("Segoe UI", 16, "bold")).pack(side=side)
-        tk.Label(inner, text=tr(PRODUCT_NAME), bg=COLORS["bg_dark"], fg="#bfe3cf",
-                 font=("Segoe UI", 10 if centered else 12)).pack(
-                     side=side, pady=(px(4), 0) if centered else 0, padx=0 if centered else (px(16), 0))
+        inner = tk.Frame(header, bg=bg)
+        inner.pack(anchor="center" if centered else "w", padx=px(14), pady=px(8 if centered else 6))
+        brand = tk.Frame(inner, bg=bg)
+        brand.pack(side="top" if centered else "left")
+        if self._logo_small_img:
+            tk.Label(brand, image=self._logo_small_img, bg=bg).pack(side="left", padx=(0, px(8)))
+        tk.Label(brand, text=BRAND_SHORT, bg=bg, fg="#f4f7f4", font=self._brand_font(16)).pack(side="left")
+        if centered:
+            tk.Label(inner, text=tr(PRODUCT_NAME), bg=bg, fg="#bfe3cf", font=("Segoe UI", 9)).pack(
+                side="top", pady=(px(4), 0))
+        else:
+            tk.Frame(inner, bg="#4d7d66", width=1, height=px(22)).pack(side="left", padx=px(12))
+            tk.Label(inner, text=tr(PRODUCT_NAME), bg=bg, fg="#bfe3cf", font=("Segoe UI", 10)).pack(side="left")
         return header
 
     def _apply_style(self):
@@ -4550,6 +4773,8 @@ class App(tk.Tk):
 
         style.configure("Danger.TButton", background=COLORS["danger"], foreground="white")
         style.map("Danger.TButton", background=[("active", "#b91c1c")])
+        style.configure("Success.TButton", background=COLORS["success"], foreground="white")
+        style.map("Success.TButton", background=[("active", "#15803d")])
 
         style.configure("TEntry", fieldbackground="white", padding=px(5))
         style.configure("TCombobox", fieldbackground="white", padding=px(4))
@@ -4712,8 +4937,7 @@ class App(tk.Tk):
 
         self._build_menu()
         self._build_ui()
-        self._refresh_all()
-        self._check_garanties()
+        self._refresh_all()   # l'onglet Accueil (affiché en premier) résume garanties et échéances
 
     # --- Construction de l'interface ---
 
@@ -4733,6 +4957,7 @@ class App(tk.Tk):
         export_menu.add_command(label="Exporter les machines (CSV)", command=lambda: self._export_csv("machines"))
         export_menu.add_command(label="Exporter les interventions (CSV)", command=lambda: self._export_csv("interventions"))
         export_menu.add_command(label="Exporter les contrats (CSV)", command=lambda: self._export_csv("contrats"))
+        export_menu.add_command(label="Exporter le planning (CSV)", command=lambda: self._export_csv("taches"))
         menubar.add_cascade(label="Export", menu=export_menu)
 
         self._lang_var = tk.StringVar(value=CURRENT_LANG)
@@ -4751,20 +4976,29 @@ class App(tk.Tk):
     def _build_ui(self):
         self._make_header(self, anchor="w")
 
+        # Barre de statut : placée avant les onglets pour rester visible même dans une petite fenêtre
+        self.status_var = tk.StringVar(value=tr("Prêt."))
+        status_bar = ttk.Label(self, textvariable=self.status_var, style="StatusBar.TLabel", anchor="w")
+        status_bar.pack(fill="x", side="bottom")
+
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True, padx=10, pady=10)
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
 
+        self.tab_accueil = ttk.Frame(self.notebook)
         self.tab_clients = ttk.Frame(self.notebook)
         self.tab_machines = ttk.Frame(self.notebook)
         self.tab_interventions = ttk.Frame(self.notebook)
+        self.tab_planning = ttk.Frame(self.notebook)
         self.tab_contrats = ttk.Frame(self.notebook)
         self.tab_maintenance = ttk.Frame(self.notebook)
         self.tab_infos_pc = ttk.Frame(self.notebook)
 
+        self.notebook.add(self.tab_accueil, text="🏠 Accueil")
         self.notebook.add(self.tab_clients, text="👥 Clients")
         self.notebook.add(self.tab_machines, text="🖥️ Machines")
         self.notebook.add(self.tab_interventions, text="🛠️ Interventions")
+        self.notebook.add(self.tab_planning, text="📅 Planning")
         self.notebook.add(self.tab_contrats, text="📄 Contrats")
         self.notebook.add(self.tab_maintenance, text="🧰 Maintenance")
         self.notebook.add(self.tab_infos_pc, text="💻 Infos PC")
@@ -4772,14 +5006,11 @@ class App(tk.Tk):
         self._build_tab_clients()
         self._build_tab_machines()
         self._build_tab_interventions()
+        self._build_tab_planning()
         self._build_tab_contrats()
         self._build_tab_maintenance()
         self._build_tab_infos_pc()
-
-        # Barre de statut
-        self.status_var = tk.StringVar(value=tr("Prêt."))
-        status_bar = ttk.Label(self, textvariable=self.status_var, style="StatusBar.TLabel", anchor="w")
-        status_bar.pack(fill="x", side="bottom")
+        self._build_tab_accueil()   # en dernier : ses tuiles mènent vers les autres onglets
 
     def _change_language(self, code):
         """Change la langue sans redémarrer : mémorise le choix, puis reconstruit l'écran courant."""
@@ -5213,14 +5444,15 @@ class App(tk.Tk):
         ttk.Button(top, text="Nouvelle intervention", command=self._add_intervention).pack(side="left", padx=10)
         ttk.Button(top, text="Modifier", command=self._edit_intervention).pack(side="left", padx=5)
         ttk.Button(top, text="Supprimer", command=self._delete_intervention).pack(side="left", padx=5)
+        ttk.Button(top, text="📄 Bon PDF", command=self._export_bon_pdf).pack(side="left", padx=5)
 
-        columns = ("date", "client", "machine", "type", "technicien", "description", "statut")
+        columns = ("date", "client", "machine", "type", "technicien", "duree", "description", "statut")
         self.tree_interventions = ttk.Treeview(self.tab_interventions, columns=columns, show="headings",
                                                 selectmode="browse")
         headers = {"date": "Date", "client": "Client", "machine": "Machine", "type": "Type",
-                   "technicien": "Technicien", "description": "Description", "statut": "Statut"}
-        widths = {"date": 90, "client": 150, "machine": 180, "type": 110, "technicien": 110,
-                  "description": 230, "statut": 130}
+                   "technicien": "Technicien", "duree": "Durée", "description": "Description", "statut": "Statut"}
+        widths = {"date": 90, "client": 150, "machine": 170, "type": 100, "technicien": 100, "duree": 70,
+                  "description": 220, "statut": 130}
         for col in columns:
             self.tree_interventions.heading(col, text=headers[col])
             self.tree_interventions.column(col, width=px(widths[col]))
@@ -5265,7 +5497,8 @@ class App(tk.Tk):
             self.tree_interventions.insert("", "end", iid=i["id"], values=(
                 display_date(i["date_intervention"]), i["client_nom"],
                 f"{i['marque'] or ''} {i['modele'] or ''}".strip(), tr(i["type"] or ""),
-                i["technicien"] or "", (i["description"] or "")[:70], tr(i["statut"] or "")
+                i["technicien"] or "", intervention_duration(i), (i["description"] or "")[:70],
+                tr(i["statut"] or "")
             ))
 
     def _intervention_fields(self):
@@ -5273,9 +5506,12 @@ class App(tk.Tk):
         return [
             ("machine_id", "Machine", labels if labels else ["(aucune machine - créez-en une d'abord)"]),
             ("date_intervention", "Date", "date"),
+            ("heure_debut", "Arrivée / départ", ("timerange", "heure_fin")),
             ("type", "Type", TYPES_INTERVENTION),
             ("technicien", "Technicien", "text"),
             ("description", "Description", "textarea"),
+            ("travaux", "Travaux réalisés", "textarea"),
+            ("pieces", "Pièces utilisées", "textarea_small"),
             ("statut", "Statut", STATUTS_INTERVENTION),
         ]
 
@@ -5338,6 +5574,411 @@ class App(tk.Tk):
             self.db.delete_intervention(intervention_id)
             self._refresh_interventions()
             self._status("Intervention supprimée.")
+
+    # --- Onglet Accueil (tableau de bord) ---
+
+    def _build_tab_accueil(self):
+        page = tk.Frame(self.tab_accueil, bg=COLORS["bg"])
+        page.pack(fill="both", expand=True, padx=px(10), pady=px(8))
+
+        head = tk.Frame(page, bg=COLORS["bg"])
+        head.pack(fill="x", pady=(0, px(10)))
+        self.accueil_title = tk.Label(head, bg=COLORS["bg"], fg=COLORS["text"], font=("Segoe UI", 12, "bold"))
+        self.accueil_title.pack(side="left")
+        ttk.Button(head, text="🔄 Actualiser", style="Secondary.TButton",
+                   command=self._refresh_accueil).pack(side="right")
+
+        tiles = tk.Frame(page, bg=COLORS["bg"])
+        tiles.pack(fill="x", pady=(0, px(10)))
+        self.accueil_tiles = {}
+        tile_defs = [
+            ("interventions", "interventions en cours", COLORS["warning"], self.tab_interventions),
+            ("pannes", "machines en panne ou en réparation", COLORS["danger"], self.tab_machines),
+            ("echeances", "échéances dans les 30 jours", COLORS["warning"], self.tab_planning),
+            ("retards", "maintenance(s) en retard", COLORS["danger"], self.tab_planning),
+        ]
+        for col, (key, text, color, target) in enumerate(tile_defs):
+            tiles.columnconfigure(col, weight=1, uniform="tuiles")
+            outer = tk.Frame(tiles, bg=color, cursor="hand2")
+            outer.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else px(5), 0 if col == 3 else px(5)))
+            card = tk.Frame(outer, bg=COLORS["card_bg"], highlightthickness=1, highlightbackground=COLORS["border"],
+                            cursor="hand2")
+            card.pack(fill="both", expand=True, padx=(px(5), 0))
+            number = tk.Label(card, text="0", bg=COLORS["card_bg"], fg=color, font=("Segoe UI", 22, "bold"),
+                              cursor="hand2")
+            number.pack(anchor="w", padx=px(12), pady=(px(6), 0))
+            caption = tk.Label(card, text=tr(text), bg=COLORS["card_bg"], fg=COLORS["text_muted"],
+                               font=("Segoe UI", 9), cursor="hand2", anchor="w", justify="left")
+            caption.pack(anchor="w", fill="x", padx=px(12), pady=(0, px(8)))
+            caption.bind("<Configure>", lambda e, w=caption: w.configure(wraplength=max(e.width - 4, 60)))
+            for widget in (outer, card, number, caption):
+                widget.bind("<Button-1>", lambda e, t=target: self.notebook.select(t))
+            self.accueil_tiles[key] = (number, color)
+
+        columns = tk.Frame(page, bg=COLORS["bg"])
+        columns.pack(fill="both", expand=True)
+        columns.columnconfigure(0, weight=1, uniform="listes")
+        columns.columnconfigure(1, weight=1, uniform="listes")
+        columns.rowconfigure(0, weight=1)
+        self.accueil_todo = self._make_dashboard_list(columns, 0, "À traiter", "voir les interventions →",
+                                                      self.tab_interventions)
+        self.accueil_due = self._make_dashboard_list(columns, 1, "Échéances", "voir le planning →", self.tab_planning)
+
+    def _make_dashboard_list(self, parent, column, title, link_text, link_tab):
+        frame = tk.Frame(parent, bg=COLORS["card_bg"], highlightthickness=1, highlightbackground=COLORS["border"])
+        frame.grid(row=0, column=column, sticky="nsew", padx=(0, px(5)) if column == 0 else (px(5), 0))
+        bar = tk.Frame(frame, bg=COLORS["card_bg"])
+        bar.pack(fill="x", padx=px(10), pady=(px(6), px(4)))
+        tk.Label(bar, text=tr(title), bg=COLORS["card_bg"], fg=COLORS["primary"],
+                 font=("Segoe UI", 10, "bold")).pack(side="left")
+        link = tk.Label(bar, text=tr(link_text), bg=COLORS["card_bg"], fg=COLORS["primary"],
+                        font=("Segoe UI", 9, "underline"), cursor="hand2")
+        link.pack(side="right")
+        link.bind("<Button-1>", lambda e: self.notebook.select(link_tab))
+        tk.Frame(frame, bg=COLORS["border"], height=1).pack(fill="x")
+        body = tk.Frame(frame, bg=COLORS["card_bg"])
+        body.pack(fill="both", expand=True, pady=(px(3), 0))
+        return body
+
+    _PILL_COLORS = {"rouge": ("#fde2e2", "#b91c1c"), "ambre": ("#fff1d6", "#a15c07"),
+                    "gris": ("#eef0f2", "#4b5563"), "vert": ("#dcf3e5", "#166534")}
+    _DASHBOARD_MAX_ROWS = 9
+
+    def _fill_dashboard_list(self, body, items, empty_text):
+        """items : liste de (couleur_pastille, texte_pastille, texte, quand, action au clic)."""
+        for child in body.winfo_children():
+            child.destroy()
+        if not items:
+            tk.Label(body, text=tr(empty_text), bg=COLORS["card_bg"], fg=COLORS["text_muted"],
+                     font=("Segoe UI", 9, "italic")).pack(anchor="w", padx=px(10), pady=px(8))
+            return
+        for pill_color, pill_text, text, when, action in items[:self._DASHBOARD_MAX_ROWS]:
+            row = tk.Frame(body, bg=COLORS["card_bg"], cursor="hand2")
+            row.pack(fill="x", padx=px(6), pady=px(1))
+            bg, fg = self._PILL_COLORS[pill_color]
+            pill = tk.Label(row, text=pill_text, bg=bg, fg=fg, font=("Segoe UI", 8, "bold"), padx=px(6))
+            pill.pack(side="left", padx=(px(4), px(8)), pady=px(3))
+            info = tk.Label(row, text=when, bg=COLORS["card_bg"], fg=COLORS["text_muted"], font=("Segoe UI", 9))
+            info.pack(side="right", padx=(px(6), px(4)))
+            label = tk.Label(row, text=text, bg=COLORS["card_bg"], fg=COLORS["text"], font=("Segoe UI", 9),
+                             anchor="w", cursor="hand2")
+            label.pack(side="left", fill="x", expand=True)
+            for widget in (row, pill, label, info):
+                widget.bind("<Button-1>", lambda e, a=action: a())
+                widget.bind("<Enter>", lambda e, r=row: self._hover_row(r, COLORS["row_alt"]))
+                widget.bind("<Leave>", lambda e, r=row: self._hover_row(r, COLORS["card_bg"]))
+        hidden = len(items) - self._DASHBOARD_MAX_ROWS
+        if hidden > 0:
+            tk.Label(body, text=tr("… et {n} autre(s)", n=hidden), bg=COLORS["card_bg"], fg=COLORS["text_muted"],
+                     font=("Segoe UI", 9, "italic")).pack(anchor="w", padx=px(10), pady=px(2))
+
+    @staticmethod
+    def _hover_row(row, color):
+        try:
+            row.configure(bg=color)
+            for child in row.winfo_children():
+                if child.cget("bg") in (COLORS["card_bg"], COLORS["row_alt"]):
+                    child.configure(bg=color)
+        except tk.TclError:   # ligne détruite entre-temps (actualisation)
+            pass
+
+    def _dashboard_data(self, today=None):
+        """Chiffres et listes du tableau de bord (séparé de l'affichage pour pouvoir être testé).
+        Chaque ligne : (couleur, pastille, texte, quand, (type, id), clé de tri)."""
+        today = today or date.today()
+        todo, due = [], []
+        en_cours = 0
+        for i in self.db.get_interventions():
+            if i["statut"] == "Résolu":
+                continue
+            en_cours += 1
+            since = days_until(i["date_intervention"], today)
+            if since is None or since > 0:
+                when = display_date(i["date_intervention"])
+            else:
+                when = tr("aujourd'hui") if since == 0 else tr("depuis {n} j", n=-since)
+            todo.append(("gris" if i["statut"] == "En attente de pièce" else "ambre", tr(i["statut"]),
+                         f"{i['client_nom']} — {i['marque'] or ''} {i['modele'] or ''}".strip(), when,
+                         ("intervention", i["id"]), i["date_intervention"] or ""))
+        todo.sort(key=lambda t: t[5])
+        pannes = 0
+        for m in self.db.get_machines():
+            if m["statut"] not in ("En panne", "En réparation"):
+                continue
+            pannes += 1
+            todo.append(("rouge" if m["statut"] == "En panne" else "ambre", tr(m["statut"]),
+                         f"{m['client_nom']} — {m['marque'] or ''} {m['modele'] or ''}".strip(), tr("machine"),
+                         ("machine", m["id"]), ""))
+
+        def when_text(delta):
+            if delta < 0:
+                return tr("il y a {n} j", n=-delta)
+            return tr("aujourd'hui") if delta == 0 else tr("dans {n} j", n=delta)
+
+        retards = 0
+        for t in self.db.get_taches():
+            delta = days_until(t["prochaine"], today)
+            if delta is None or delta > 30:
+                continue
+            if delta < 0:
+                retards += 1
+            due.append(("rouge" if delta < 0 else "ambre", tr("En retard") if delta < 0 else tr("Maintenance"),
+                        f"{t['libelle']} — {t['client_nom']}", when_text(delta), ("tache", t["id"]), delta))
+        for m, delta in self.db.get_machines_garantie_proche(30):
+            due.append(("ambre", tr("Garantie"), f"{m['marque'] or ''} {m['modele'] or ''} — {m['client_nom']}".strip(),
+                        when_text(delta), ("machine", m["id"]), delta))
+        for c, delta in self.db.get_contrats_expiration_proche(30):
+            due.append(("ambre", tr("Contrat"), f"{c['reference'] or tr(c['type_contrat'])} — {c['client_nom']}",
+                        when_text(delta), ("contrat", c["id"]), delta))
+        due.sort(key=lambda d: d[5])
+        return {"interventions": en_cours, "pannes": pannes, "echeances": len(due) - retards,
+                "retards": retards, "todo": todo, "due": due}
+
+    def _refresh_accueil(self):
+        if not hasattr(self, "accueil_title"):
+            return
+        self.accueil_title.configure(text=tr("Bonjour ! Voici l'état de votre parc au {date}.",
+                                             date=display_date(date.today().isoformat())))
+        data = self._dashboard_data()
+        for key, (label, color) in self.accueil_tiles.items():
+            value = data[key]
+            label.configure(text=str(value), fg=color if value else COLORS["success"])
+
+        def to_items(rows):
+            return [(c, p, text, when, lambda target=target: self._go_to(*target))
+                    for c, p, text, when, target, _ in rows]
+        self._fill_dashboard_list(self.accueil_todo, to_items(data["todo"]), "Rien à traiter : tout est en ordre.")
+        self._fill_dashboard_list(self.accueil_due, to_items(data["due"]), "Aucune échéance dans les 30 jours.")
+
+    def _go_to(self, kind, item_id):
+        """Ouvre l'onglet concerné et sélectionne la ligne (filtres remis à zéro pour qu'elle soit visible)."""
+        if kind == "intervention":
+            self.intervention_search_var.set("")
+            self.intervention_machine_filter_var.set(tr("Toutes"))
+            self._refresh_interventions()
+            tab, tree = self.tab_interventions, self.tree_interventions
+        elif kind == "machine":
+            self.machine_search_var.set("")
+            self.machine_client_filter_var.set(tr("Tous"))
+            self.machine_statut_filter_var.set(tr("Tous"))
+            self._refresh_machines()
+            tab, tree = self.tab_machines, self.tree_machines
+        elif kind == "contrat":
+            self.contrat_client_filter_var.set(tr("Tous"))
+            self._refresh_contrats()
+            tab, tree = self.tab_contrats, self.tree_contrats
+        else:
+            self.planning_client_var.set(tr("Tous"))
+            self.planning_show_var.set(tr("Toutes les tâches"))
+            self._refresh_planning()
+            tab, tree = self.tab_planning, self.tree_planning
+        self.notebook.select(tab)
+        if tree.exists(str(item_id)):
+            tree.selection_set(str(item_id))
+            tree.focus(str(item_id))
+            tree.see(str(item_id))
+
+    # --- Onglet Planning (maintenance préventive) ---
+
+    _PLANNING_SHOW = ["Toutes les tâches", "En retard", "Dans les 30 jours"]
+
+    def _build_tab_planning(self):
+        top = ttk.Frame(self.tab_planning)
+        top.pack(fill="x", padx=8, pady=8)
+
+        ttk.Label(top, text="Client :").pack(side="left")
+        self.planning_client_var = tk.StringVar(value=tr("Tous"))
+        self.combo_planning_client = ttk.Combobox(top, textvariable=self.planning_client_var, state="readonly",
+                                                  width=22)
+        self.combo_planning_client.pack(side="left", padx=5)
+        self.combo_planning_client.bind("<<ComboboxSelected>>", lambda e: self._refresh_planning())
+
+        ttk.Label(top, text="Afficher :").pack(side="left", padx=(10, 0))
+        self.planning_show_var = tk.StringVar(value=tr(self._PLANNING_SHOW[0]))
+        combo_show = ttk.Combobox(top, textvariable=self.planning_show_var, state="readonly", width=18,
+                                  values=[tr(v) for v in self._PLANNING_SHOW])
+        combo_show.pack(side="left", padx=5)
+        combo_show.bind("<<ComboboxSelected>>", lambda e: self._refresh_planning())
+
+        ttk.Button(top, text="Nouvelle tâche", command=self._add_tache).pack(side="left", padx=(10, 5))
+        ttk.Button(top, text="Modifier", command=self._edit_tache).pack(side="left", padx=5)
+        ttk.Button(top, text="Supprimer", command=self._delete_tache).pack(side="left", padx=5)
+        ttk.Button(top, text="✔ Marquer comme faite", style="Success.TButton",
+                   command=self._mark_tache_done).pack(side="left", padx=5)
+
+        columns = ("prochaine", "client", "machine", "tache", "frequence", "derniere")
+        self.tree_planning = ttk.Treeview(self.tab_planning, columns=columns, show="headings", selectmode="browse")
+        headers = {"prochaine": "Prochaine échéance", "client": "Client", "machine": "Machine", "tache": "Tâche",
+                   "frequence": "Fréquence", "derniere": "Dernière fois"}
+        widths = {"prochaine": 150, "client": 150, "machine": 150, "tache": 250, "frequence": 110, "derniere": 95}
+        for col in columns:
+            self.tree_planning.heading(col, text=headers[col])
+            self.tree_planning.column(col, width=px(widths[col]))
+        self.tree_planning.tag_configure("retard", background="#fde2e2")
+        self.tree_planning.tag_configure("bientot", background="#fff4dc")
+        self.tree_planning.pack(fill="both", expand=True, padx=8, pady=(0, 4))
+        self.tree_planning.bind("<Double-1>", lambda e: self._edit_tache())
+        self.planning_info = ttk.Label(self.tab_planning, foreground=COLORS["text_muted"])
+        self.planning_info.pack(anchor="w", padx=8, pady=(0, 8))
+
+    def _refresh_planning(self):
+        if not hasattr(self, "tree_planning"):
+            return
+        names = [tr("Tous")] + self._client_label_maps()[2]
+        self.combo_planning_client["values"] = names
+        if self.planning_client_var.get() not in names:
+            self.planning_client_var.set(tr("Tous"))
+        client_id = None
+        if self.planning_client_var.get() != tr("Tous"):
+            client_id = self._client_id_by_name(self.planning_client_var.get())
+        show = self._PLANNING_SHOW[[tr(v) for v in self._PLANNING_SHOW].index(self.planning_show_var.get())] \
+            if self.planning_show_var.get() in [tr(v) for v in self._PLANNING_SHOW] else self._PLANNING_SHOW[0]
+        for row in self.tree_planning.get_children():
+            self.tree_planning.delete(row)
+        total = late = 0
+        for t in self.db.get_taches(client_id=client_id):
+            delta = days_until(t["prochaine"])
+            total += 1
+            if delta is not None and delta < 0:
+                late += 1
+            if show == "En retard" and not (delta is not None and delta < 0):
+                continue
+            if show == "Dans les 30 jours" and not (delta is not None and delta <= 30):
+                continue
+            when = display_date(t["prochaine"])
+            tag = ""
+            if delta is not None and delta < 0:
+                when += "  " + tr("(retard {n} j)", n=-delta)
+                tag = "retard"
+            elif delta is not None and delta <= 15:
+                when += "  " + (tr("(aujourd'hui)") if delta == 0 else tr("(dans {n} j)", n=delta))
+                tag = "bientot"
+            machine = tr("Toutes les machines") if not t["machine_id"] else \
+                f"{t['marque'] or ''} {t['modele'] or ''}".strip()
+            self.tree_planning.insert("", "end", iid=t["id"], tags=(tag,), values=(
+                when, t["client_nom"], machine, t["libelle"], tr(t["frequence"] or ""), display_date(t["derniere"])))
+        self.planning_info.configure(text=tr("{n} tâche(s) planifiée(s) · {m} en retard", n=total, m=late))
+
+    def _tache_fields(self):
+        client_labels = self._client_label_maps()[2]
+        machine_labels = self._machine_label_maps()[2]
+        return [
+            ("client_id", "Client", client_labels if client_labels else ["(aucun client - créez-en un d'abord)"]),
+            ("machine_id", "Machine", ["Toutes les machines du client"] + machine_labels),
+            ("libelle", "Tâche", "text"),
+            ("frequence", "Fréquence", FREQUENCES_TACHE),
+            ("prochaine", "Prochaine échéance", "date"),
+            ("notes", "Notes", "textarea"),
+        ]
+
+    def _tache_from_form(self, data):
+        """Convertit les étiquettes du formulaire en identifiants ; None (avec un message) si c'est invalide."""
+        client_id = self._client_id_by_name(data["client_id"])
+        if not client_id:
+            messagebox.showwarning(APP_NAME, "Client invalide.")
+            return None
+        if not data["libelle"]:
+            messagebox.showwarning(APP_NAME, "Indiquez la tâche à faire.")
+            return None
+        if not data["prochaine"]:
+            messagebox.showwarning(APP_NAME, "Indiquez la date de la prochaine échéance.")
+            return None
+        machine_id = None
+        if data["machine_id"] != "Toutes les machines du client":
+            machine_id = self._machine_label_maps()[0].get(data["machine_id"])
+            machine = self.db.get_machine(machine_id) if machine_id else None
+            if not machine or machine["client_id"] != client_id:
+                messagebox.showwarning(APP_NAME, "Cette machine n'appartient pas au client choisi.")
+                return None
+        data["client_id"], data["machine_id"] = client_id, machine_id
+        return data
+
+    def _add_tache(self):
+        if not self.db.get_clients():
+            messagebox.showwarning(APP_NAME, "Créez d'abord un client avant de planifier une tâche.")
+            return
+        initial = {"prochaine": date.today().isoformat(), "frequence": "Tous les mois"}
+        if self.planning_client_var.get() != tr("Tous"):
+            initial["client_id"] = self.planning_client_var.get()
+        data = ask_form(self, "Nouvelle tâche de maintenance", self._tache_fields(), initial)
+        if data is None or self._tache_from_form(data) is None:
+            return
+        tache_id = self.db.add_tache(data)
+        self._refresh_planning()
+        self._refresh_accueil()
+        if self.tree_planning.exists(str(tache_id)):
+            self.tree_planning.selection_set(str(tache_id))
+        self._status("Tâche planifiée.")
+
+    def _selected_tache(self, action_text):
+        sel = self.tree_planning.selection()
+        if not sel:
+            messagebox.showinfo(APP_NAME, action_text)
+            return None
+        return self.db.get_tache(int(sel[0]))
+
+    def _edit_tache(self):
+        tache = self._selected_tache("Sélectionnez une tâche à modifier.")
+        if not tache:
+            return
+        initial = dict(tache)
+        initial["client_id"] = self._client_label_maps()[1].get(tache["client_id"], tache["client_nom"])
+        initial["machine_id"] = self._machine_label_maps()[1].get(tache["machine_id"], "Toutes les machines du client") \
+            if tache["machine_id"] else "Toutes les machines du client"
+        data = ask_form(self, "Modifier la tâche", self._tache_fields(), initial)
+        if data is None or self._tache_from_form(data) is None:
+            return
+        self.db.update_tache(tache["id"], data)
+        self._refresh_planning()
+        self._refresh_accueil()
+        self._status("Tâche modifiée.")
+
+    def _delete_tache(self):
+        tache = self._selected_tache("Sélectionnez une tâche à supprimer.")
+        if not tache:
+            return
+        if messagebox.askyesno(APP_NAME, tr("Supprimer la tâche « {t} » ?", t=tache["libelle"])):
+            self.db.delete_tache(tache["id"])
+            self._refresh_planning()
+            self._refresh_accueil()
+            self._status("Tâche supprimée.")
+
+    def _mark_tache_done(self):
+        tache = self._selected_tache("Sélectionnez la tâche qui a été faite.")
+        if not tache:
+            return
+        fields = [("fait_le", "Fait le", "date"),
+                  ("journal", "Enregistrer une intervention « Maintenance »", "check")]
+        data = ask_form(self, tr("Tâche faite : {t}", t=tache["libelle"]), fields,
+                        {"fait_le": date.today().isoformat(), "journal": True})
+        if data is None:
+            return
+        if not data["fait_le"]:
+            messagebox.showwarning(APP_NAME, "Indiquez la date à laquelle la tâche a été faite.")
+            return
+        logged = self._complete_tache(tache["id"], data["fait_le"], data["journal"])
+        self._refresh_planning()
+        self._refresh_interventions()
+        self._refresh_accueil()
+        prochaine = self.db.get_tache(tache["id"])["prochaine"]
+        self._status("Tâche faite — prochaine échéance le {date} ({n} intervention(s) enregistrée(s)).",
+                     date=display_date(prochaine), n=logged)
+
+    def _complete_tache(self, tache_id, done_iso, log_intervention=True):
+        """Reporte la tâche à la période suivante et, si demandé, enregistre une intervention « Maintenance »
+        sur la machine concernée (ou sur chaque machine du client). Retourne le nombre d'interventions créées."""
+        tache = self.db.get_tache(tache_id)
+        self.db.mark_tache_done(tache_id, done_iso)
+        if not log_intervention:
+            return 0
+        machine_ids = [tache["machine_id"]] if tache["machine_id"] else \
+            [m["id"] for m in self.db.get_machines(client_id=tache["client_id"])]
+        description = tache["libelle"] + (f"\n\n{tache['notes']}" if tache["notes"] else "")
+        for machine_id in machine_ids:
+            self.db.add_intervention({"machine_id": machine_id, "date_intervention": done_iso,
+                                      "type": "Maintenance", "description": description, "statut": "Résolu",
+                                      "technicien": ""})
+        return len(machine_ids)
 
     # --- Onglet Contrats ---
 
@@ -5973,25 +6614,10 @@ class App(tk.Tk):
         self._refresh_machines()
         self._refresh_interventions()
         self._refresh_contrats()
+        self._refresh_planning()
         self._refresh_maintenance_machine_combo()
         self._refresh_pc_add_client_combo()
-
-    def _check_garanties(self):
-        alertes = self.db.get_machines_garantie_proche(30)
-        contrats_alertes = self.db.get_contrats_expiration_proche(30)
-        lignes = []
-        if alertes:
-            lignes.append(tr("Garanties machines arrivant à échéance sous 30 jours :"))
-            lignes += [tr("  - {client} : {machine} (dans {jours} j)", client=m["client_nom"],
-                          machine=f"{m['marque'] or ''} {m['modele'] or ''}", jours=delta) for m, delta in alertes]
-        if contrats_alertes:
-            if lignes:
-                lignes.append("")
-            lignes.append(tr("Contrats arrivant à échéance sous 30 jours :"))
-            lignes += [tr("  - {client} : {machine} (dans {jours} j)", client=c["client_nom"],
-                          machine=c["reference"] or tr(c["type_contrat"]), jours=delta) for c, delta in contrats_alertes]
-        if lignes:
-            messagebox.showwarning(APP_NAME, "\n".join(lignes))
+        self._refresh_accueil()
 
     def _change_password(self):
         current = simpledialog.askstring(APP_NAME, "Mot de passe actuel :", show="*", parent=self)
@@ -6075,10 +6701,15 @@ class App(tk.Tk):
         elif table == "contrats":
             rows = self.db.get_contrats()
             fieldnames = ["id", "client_nom", "reference", "type_contrat", "date_debut", "date_fin", "notes"]
+        elif table == "taches":
+            rows = self.db.get_taches()
+            fieldnames = ["id", "client_nom", "marque", "modele", "libelle", "frequence", "prochaine",
+                          "derniere", "notes"]
         else:
             rows = self.db.get_interventions()
             fieldnames = ["id", "client_nom", "marque", "modele", "numero_serie", "date_intervention",
-                          "type", "technicien", "description", "statut"]
+                          "heure_debut", "heure_fin", "type", "technicien", "description", "travaux", "pieces",
+                          "statut"]
 
         if not rows:
             messagebox.showinfo(APP_NAME, "Aucune donnée à exporter.")
@@ -6246,6 +6877,151 @@ class App(tk.Tk):
                                               "(Le fichier est peut-être déjà ouvert dans un autre programme.)", err=e))
             return
         messagebox.showinfo(APP_NAME, tr("Fiche PDF générée :\n{dest}", dest=dest))
+
+    def _export_bon_pdf(self):
+        if not REPORTLAB_AVAILABLE:
+            messagebox.showerror(
+                APP_NAME,
+                "La génération de PDF nécessite le module 'reportlab'.\n"
+                "Installez-le avec : pip install reportlab"
+            )
+            return
+        sel = self.tree_interventions.selection()
+        if not sel:
+            messagebox.showinfo(APP_NAME, "Sélectionnez une intervention pour éditer son bon.")
+            return
+        intervention = self.db.get_intervention_full(int(sel[0]))
+        if not intervention:
+            return
+        dest = filedialog.asksaveasfilename(
+            defaultextension=".pdf", filetypes=[("PDF", "*.pdf")],
+            initialfile=f"bon_{bon_number(intervention)}_{safe_filename(intervention['client_nom'])}.pdf")
+        if not dest:
+            return
+        try:
+            self._build_bon_pdf(intervention["id"], dest)
+        except Exception as e:
+            messagebox.showerror(APP_NAME, tr("Impossible de générer le PDF :\n{err}\n\n"
+                                              "(Le fichier est peut-être déjà ouvert dans un autre programme.)", err=e))
+            return
+        self._status("Bon d'intervention généré.")
+        if messagebox.askyesno(APP_NAME, tr("Bon d'intervention généré :\n{dest}\n\nL'ouvrir maintenant ?",
+                                            dest=dest)):
+            try:
+                os.startfile(dest)
+            except (AttributeError, OSError):
+                pass
+
+    def _build_bon_pdf(self, intervention_id, dest):
+        """Bon d'intervention à faire signer sur place : client, machine, horaires, travaux, pièces, signatures."""
+        i = self.db.get_intervention_full(intervention_id)
+        styles = getSampleStyleSheet()
+        title_style = ParagraphStyle("BonTitle", parent=styles["Title"], fontSize=17, spaceAfter=2, alignment=0)
+        subtitle_style = ParagraphStyle("BonSub", parent=styles["Normal"], fontSize=10, textColor=colors.grey)
+        h_style = ParagraphStyle("BonH", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=9.5,
+                                 textColor=colors.HexColor(COLORS["primary_dark"]), spaceBefore=10, spaceAfter=3)
+        body_style = ParagraphStyle("BonBody", parent=styles["Normal"], fontSize=9.5, leading=12.5)
+        small_style = ParagraphStyle("BonSmall", parent=body_style, fontSize=8.5, leading=11)
+        head_style = ParagraphStyle("BonHead", parent=small_style, textColor=colors.white, fontName="Helvetica-Bold")
+        sign_style = ParagraphStyle("BonSign", parent=small_style, textColor=colors.HexColor("#4b5563"))
+        grey_line = colors.HexColor("#9ca3af")
+
+        def txt(value):
+            if value is None or str(value).strip() == "":
+                return "-"
+            return xml_escape(str(value)).replace("\n", "<br/>")
+
+        def boxed(paragraph):
+            t = Table([[paragraph]], colWidths=[180 * mm])
+            t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.6, grey_line),
+                                   ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                                   ("LEFTPADDING", (0, 0), (-1, -1), 6)]))
+            return t
+
+        doc = SimpleDocTemplate(dest, pagesize=A4, topMargin=15 * mm, bottomMargin=18 * mm,
+                                leftMargin=15 * mm, rightMargin=15 * mm)   # largeur utile : 180 mm
+        elements = []
+        try:   # bandeau Ohm & Octet complet (fond blanc), proportions respectées
+            banner_bytes = get_logo_bytes("banner_light")
+            ratio = 0.269
+            if PIL_AVAILABLE:
+                banner = Image.open(io.BytesIO(banner_bytes))
+                ratio = banner.height / banner.width
+            elements.append(RLImage(io.BytesIO(banner_bytes), width=62 * mm, height=62 * mm * ratio, hAlign="LEFT"))
+            elements.append(Spacer(1, 6))
+        except Exception:
+            pass
+        elements.append(Paragraph(xml_escape(tr("BON D'INTERVENTION N° {num}", num=bon_number(i))), title_style))
+        elements.append(Paragraph(xml_escape(tr("Intervention du {date}", date=local_date(i["date_intervention"]))),
+                                  subtitle_style))
+        elements.append(Spacer(1, 8))
+
+        client_lines = [f"<b>{txt(i['client_nom'])}</b>"]
+        if i["contact_nom"]:
+            client_lines.append(xml_escape(tr("Contact : {v}", v=i["contact_nom"])))
+        if i["adresse"]:
+            client_lines.append(txt(i["adresse"]))
+        contact = " · ".join(txt(v) for v in (i["telephone"], i["email"]) if v)
+        if contact:
+            client_lines.append(contact)
+        machine_name = " ".join(v for v in (tr(i["machine_type"] or ""), i["marque"] or "", i["modele"] or "") if v)
+        machine_lines = [f"<b>{txt(machine_name)}</b>",
+                         xml_escape(tr("N° de série : {v}", v=i["numero_serie"] or "-"))]
+        if i["fin_garantie"]:
+            ended = (days_until(i["fin_garantie"]) or 0) < 0
+            machine_lines.append(xml_escape(tr("Garantie terminée le {date}" if ended else "Garantie jusqu'au {date}",
+                                               date=local_date(i["fin_garantie"]))))
+        blocks = Table([[Paragraph(xml_escape(tr("CLIENT")), h_style), Paragraph(xml_escape(tr("MACHINE")), h_style)],
+                        [Paragraph("<br/>".join(client_lines), body_style),
+                         Paragraph("<br/>".join(machine_lines), body_style)]],
+                       colWidths=[90 * mm, 90 * mm])
+        blocks.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                    ("BOX", (0, 0), (0, -1), 0.6, grey_line),
+                                    ("BOX", (1, 0), (1, -1), 0.6, grey_line),
+                                    ("TOPPADDING", (0, 0), (-1, 0), 0), ("BOTTOMPADDING", (0, -1), (-1, -1), 7)]))
+        elements.append(blocks)
+        elements.append(Spacer(1, 10))
+
+        header = [tr("Type"), tr("Technicien"), tr("Arrivée"), tr("Départ"), tr("Durée")]
+        values = [tr(i["type"] or ""), i["technicien"], i["heure_debut"], i["heure_fin"], intervention_duration(i)]
+        table = Table([[Paragraph(f"<b>{xml_escape(h)}</b>", head_style) for h in header],
+                       [Paragraph(txt(v), small_style) for v in values]],
+                      colWidths=[42 * mm, 48 * mm, 30 * mm, 30 * mm, 30 * mm])
+        table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2c3e50")),
+                                   ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+                                   ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+        elements.append(table)
+
+        for title, value in ((tr("Problème signalé"), i["description"]), (tr("Travaux réalisés"), i["travaux"]),
+                             (tr("Pièces utilisées"), i["pieces"])):
+            elements.append(Paragraph(xml_escape(title.upper()), h_style))
+            elements.append(boxed(Paragraph(txt(value), body_style)))
+        elements.append(Spacer(1, 8))
+        elements.append(Paragraph(f"<b>{xml_escape(tr('Statut'))} :</b> {txt(tr(i['statut'] or ''))}", body_style))
+        elements.append(Spacer(1, 14))
+
+        signatures = Table(
+            [[Paragraph(f"<b>{xml_escape(tr('Le technicien'))}</b><br/>{xml_escape(tr('Nom, date et signature'))}",
+                        sign_style),
+              Paragraph(f"<b>{xml_escape(tr('Le client — « bon pour accord »'))}</b><br/>"
+                        f"{xml_escape(tr('Nom, date et signature'))}", sign_style)]],
+            colWidths=[90 * mm, 90 * mm], rowHeights=[34 * mm])
+        signatures.setStyle(TableStyle([("BOX", (0, 0), (0, 0), 0.8, colors.HexColor("#6b7280")),
+                                        ("BOX", (1, 0), (1, 0), 0.8, colors.HexColor("#6b7280")),
+                                        ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+        elements.append(signatures)
+
+        def draw_footer(canvas, doc_):
+            canvas.saveState()
+            canvas.setFont("Helvetica", 7.5)
+            canvas.setFillColor(colors.grey)
+            canvas.drawCentredString(
+                A4[0] / 2, 9 * mm,
+                f"{APP_NAME}  |  {BRAND_EMAIL}  |  {BRAND_URL.replace('https://', '')}      "
+                + tr("page {n}", n=doc_.page))
+            canvas.restoreState()
+
+        doc.build(elements, onFirstPage=draw_footer, onLaterPages=draw_footer)
 
     def _show_about(self):
         messagebox.showinfo(
@@ -8001,6 +8777,155 @@ TRANSLATIONS = [
      'Ficha PDF generada:\n{dest}',
      'PDF-Datenblatt erstellt:\n{dest}',
      'Scheda PDF generata:\n{dest}'),
+    # --- v1.1 : accueil, planning, bon d'intervention ---
+    ('🏠 Accueil', '🏠 Home', '🏠 Inicio', '🏠 Start', '🏠 Home'),
+    ('📅 Planning', '📅 Schedule', '📅 Planificación', '📅 Planung', '📅 Pianificazione'),
+    ('📄 Bon PDF', '📄 Service report', '📄 Parte PDF', '📄 Einsatzbericht', '📄 Rapportino PDF'),
+    ("Bonjour ! Voici l'état de votre parc au {date}.",
+     'Hello! Here is the status of your IT assets on {date}.',
+     '¡Hola! Este es el estado de su parque informático a {date}.',
+     'Hallo! Hier ist der Stand Ihres Geräteparks am {date}.',
+     'Buongiorno! Ecco lo stato del vostro parco informatico al {date}.'),
+    ('interventions en cours', 'open service calls', 'intervenciones en curso', 'laufende Einsätze',
+     'interventi in corso'),
+    ('machines en panne ou en réparation', 'machines down or being repaired', 'equipos averiados o en reparación',
+     'Geräte defekt oder in Reparatur', 'macchine guaste o in riparazione'),
+    ('échéances dans les 30 jours', 'due dates within 30 days', 'vencimientos en los próximos 30 días',
+     'Fälligkeiten in den nächsten 30 Tagen', 'scadenze entro 30 giorni'),
+    ('maintenance(s) en retard', 'overdue maintenance task(s)', 'mantenimiento(s) atrasado(s)',
+     'überfällige Wartung(en)', 'manutenzione/i in ritardo'),
+    ('À traiter', 'To do', 'Pendiente', 'Zu erledigen', 'Da gestire'),
+    ('Échéances', 'Due dates', 'Vencimientos', 'Fälligkeiten', 'Scadenze'),
+    ('voir les interventions →', 'see service calls →', 'ver las intervenciones →', 'Einsätze ansehen →',
+     'vedi gli interventi →'),
+    ('voir le planning →', 'see the schedule →', 'ver la planificación →', 'Planung ansehen →',
+     'vedi la pianificazione →'),
+    ('Rien à traiter : tout est en ordre.', 'Nothing to do: everything is in order.',
+     'Nada pendiente: todo está en orden.', 'Nichts zu erledigen: alles in Ordnung.',
+     'Niente da gestire: tutto in ordine.'),
+    ('Aucune échéance dans les 30 jours.', 'No due dates within 30 days.',
+     'Ningún vencimiento en los próximos 30 días.', 'Keine Fälligkeiten in den nächsten 30 Tagen.',
+     'Nessuna scadenza entro 30 giorni.'),
+    ('… et {n} autre(s)', '… and {n} more', '… y {n} más', '… und {n} weitere', '… e altri {n}'),
+    ('depuis {n} j', 'for {n} d', 'desde hace {n} d', 'seit {n} T.', 'da {n} g'),
+    ('dans {n} j', 'in {n} d', 'en {n} d', 'in {n} T.', 'tra {n} g'),
+    ('il y a {n} j', '{n} d ago', 'hace {n} d', 'vor {n} T.', '{n} g fa'),
+    ("aujourd'hui", 'today', 'hoy', 'heute', 'oggi'),
+    ("(aujourd'hui)", '(today)', '(hoy)', '(heute)', '(oggi)'),
+    ('(dans {n} j)', '(in {n} d)', '(en {n} d)', '(in {n} T.)', '(tra {n} g)'),
+    ('(retard {n} j)', '({n} d overdue)', '({n} d de retraso)', '({n} T. überfällig)', '({n} g di ritardo)'),
+    ('machine', 'machine', 'equipo', 'Gerät', 'macchina'),
+    ('En retard', 'Overdue', 'Atrasado', 'Überfällig', 'In ritardo'),
+    ('Garantie', 'Warranty', 'Garantía', 'Garantie', 'Garanzia'),
+    ('Contrat', 'Contract', 'Contrato', 'Vertrag', 'Contratto'),
+    ('Afficher :', 'Show:', 'Mostrar:', 'Anzeigen:', 'Mostra:'),
+    ('Toutes les tâches', 'All tasks', 'Todas las tareas', 'Alle Aufgaben', 'Tutte le attività'),
+    ('Dans les 30 jours', 'Within 30 days', 'En los próximos 30 días', 'In den nächsten 30 Tagen',
+     'Entro 30 giorni'),
+    ('Nouvelle tâche', 'New task', 'Nueva tarea', 'Neue Aufgabe', 'Nuova attività'),
+    ('✔ Marquer comme faite', '✔ Mark as done', '✔ Marcar como hecha', '✔ Als erledigt markieren',
+     '✔ Segna come fatta'),
+    ('Prochaine échéance', 'Next due date', 'Próximo vencimiento', 'Nächste Fälligkeit', 'Prossima scadenza'),
+    ('Tâche', 'Task', 'Tarea', 'Aufgabe', 'Attività'),
+    ('Fréquence', 'Frequency', 'Frecuencia', 'Häufigkeit', 'Frequenza'),
+    ('Dernière fois', 'Last done', 'Última vez', 'Zuletzt erledigt', 'Ultima volta'),
+    ('Toutes les machines', 'All machines', 'Todos los equipos', 'Alle Geräte', 'Tutte le macchine'),
+    ('Toutes les machines du client', "All of the customer's machines", 'Todos los equipos del cliente',
+     'Alle Geräte des Kunden', 'Tutte le macchine del cliente'),
+    ('Toutes les semaines', 'Every week', 'Cada semana', 'Jede Woche', 'Ogni settimana'),
+    ('Tous les mois', 'Every month', 'Cada mes', 'Jeden Monat', 'Ogni mese'),
+    ('Tous les 3 mois', 'Every 3 months', 'Cada 3 meses', 'Alle 3 Monate', 'Ogni 3 mesi'),
+    ('Tous les 6 mois', 'Every 6 months', 'Cada 6 meses', 'Alle 6 Monate', 'Ogni 6 mesi'),
+    ('Tous les ans', 'Every year', 'Cada año', 'Jedes Jahr', 'Ogni anno'),
+    ('{n} tâche(s) planifiée(s) · {m} en retard', '{n} scheduled task(s) · {m} overdue',
+     '{n} tarea(s) planificada(s) · {m} atrasada(s)', '{n} geplante Aufgabe(n) · {m} überfällig',
+     '{n} attività pianificata/e · {m} in ritardo'),
+    ('Nouvelle tâche de maintenance', 'New maintenance task', 'Nueva tarea de mantenimiento',
+     'Neue Wartungsaufgabe', 'Nuova attività di manutenzione'),
+    ('Modifier la tâche', 'Edit task', 'Modificar la tarea', 'Aufgabe bearbeiten', "Modifica l'attività"),
+    ('Supprimer la tâche « {t} » ?', 'Delete the task “{t}”?', '¿Eliminar la tarea «{t}»?',
+     'Aufgabe „{t}“ löschen?', "Eliminare l'attività «{t}»?"),
+    ('Sélectionnez une tâche à modifier.', 'Select a task to edit.', 'Seleccione una tarea para modificar.',
+     'Wählen Sie eine Aufgabe zum Bearbeiten aus.', "Selezionare un'attività da modificare."),
+    ('Sélectionnez une tâche à supprimer.', 'Select a task to delete.', 'Seleccione una tarea para eliminar.',
+     'Wählen Sie eine Aufgabe zum Löschen aus.', "Selezionare un'attività da eliminare."),
+    ('Sélectionnez la tâche qui a été faite.', 'Select the task that was done.',
+     'Seleccione la tarea que se ha realizado.', 'Wählen Sie die erledigte Aufgabe aus.',
+     "Selezionare l'attività svolta."),
+    ("Créez d'abord un client avant de planifier une tâche.", 'Create a customer before scheduling a task.',
+     'Cree primero un cliente antes de planificar una tarea.',
+     'Legen Sie zuerst einen Kunden an, bevor Sie eine Aufgabe planen.',
+     "Creare prima un cliente prima di pianificare un'attività."),
+    ('Indiquez la tâche à faire.', 'Enter the task to be done.', 'Indique la tarea a realizar.',
+     'Geben Sie die zu erledigende Aufgabe an.', "Indicare l'attività da svolgere."),
+    ('Indiquez la date de la prochaine échéance.', 'Enter the next due date.',
+     'Indique la fecha del próximo vencimiento.', 'Geben Sie das Datum der nächsten Fälligkeit an.',
+     'Indicare la data della prossima scadenza.'),
+    ('Indiquez la date à laquelle la tâche a été faite.', 'Enter the date on which the task was done.',
+     'Indique la fecha en que se realizó la tarea.', 'Geben Sie das Datum an, an dem die Aufgabe erledigt wurde.',
+     "Indicare la data in cui l'attività è stata svolta."),
+    ("Cette machine n'appartient pas au client choisi.", 'This machine does not belong to the selected customer.',
+     'Este equipo no pertenece al cliente elegido.', 'Dieses Gerät gehört nicht zum gewählten Kunden.',
+     'Questa macchina non appartiene al cliente scelto.'),
+    ('Tâche planifiée.', 'Task scheduled.', 'Tarea planificada.', 'Aufgabe geplant.', 'Attività pianificata.'),
+    ('Tâche modifiée.', 'Task updated.', 'Tarea modificada.', 'Aufgabe geändert.', 'Attività modificata.'),
+    ('Tâche supprimée.', 'Task deleted.', 'Tarea eliminada.', 'Aufgabe gelöscht.', 'Attività eliminata.'),
+    ('Tâche faite : {t}', 'Task done: {t}', 'Tarea hecha: {t}', 'Aufgabe erledigt: {t}', 'Attività svolta: {t}'),
+    ('Fait le', 'Done on', 'Hecha el', 'Erledigt am', 'Svolta il'),
+    ('Enregistrer une intervention « Maintenance »', 'Record a “Maintenance” service call',
+     'Registrar una intervención «Mantenimiento»', 'Einen Einsatz „Wartung“ erfassen',
+     'Registrare un intervento «Manutenzione»'),
+    ('Tâche faite — prochaine échéance le {date} ({n} intervention(s) enregistrée(s)).',
+     'Task done — next due date {date} ({n} service call(s) recorded).',
+     'Tarea hecha — próximo vencimiento el {date} ({n} intervención(es) registrada(s)).',
+     'Aufgabe erledigt — nächste Fälligkeit am {date} ({n} Einsatz/Einsätze erfasst).',
+     'Attività svolta — prossima scadenza il {date} ({n} intervento/i registrato/i).'),
+    ('Exporter le planning (CSV)', 'Export the schedule (CSV)', 'Exportar la planificación (CSV)',
+     'Planung exportieren (CSV)', 'Esporta la pianificazione (CSV)'),
+    ('Arrivée / départ', 'Arrival / departure', 'Llegada / salida', 'Ankunft / Abfahrt', 'Arrivo / partenza'),
+    ('Arrivée', 'Arrival', 'Llegada', 'Ankunft', 'Arrivo'),
+    ('Départ', 'Departure', 'Salida', 'Abfahrt', 'Partenza'),
+    ('Durée', 'Duration', 'Duración', 'Dauer', 'Durata'),
+    ('durée : {d}', 'duration: {d}', 'duración: {d}', 'Dauer: {d}', 'durata: {d}'),
+    ('(HH:MM)', '(HH:MM)', '(HH:MM)', '(HH:MM)', '(HH:MM)'),
+    ('Travaux réalisés', 'Work carried out', 'Trabajos realizados', 'Durchgeführte Arbeiten', 'Lavori eseguiti'),
+    ('Pièces utilisées', 'Parts used', 'Piezas utilizadas', 'Verwendete Teile', 'Pezzi utilizzati'),
+    ('Problème signalé', 'Reported problem', 'Problema señalado', 'Gemeldetes Problem', 'Problema segnalato'),
+    ('Heure invalide pour « {label} » : {value}\n\nFormat attendu : HH:MM (par exemple 09:15).',
+     'Invalid time for “{label}”: {value}\n\nExpected format: HH:MM (for example 09:15).',
+     'Hora no válida para «{label}»: {value}\n\nFormato esperado: HH:MM (por ejemplo 09:15).',
+     'Ungültige Uhrzeit für „{label}“: {value}\n\nErwartetes Format: HH:MM (zum Beispiel 09:15).',
+     'Ora non valida per «{label}»: {value}\n\nFormato previsto: HH:MM (per esempio 09:15).'),
+    ("L'heure de départ doit être après l'heure d'arrivée.", 'The departure time must be after the arrival time.',
+     'La hora de salida debe ser posterior a la de llegada.', 'Die Abfahrtszeit muss nach der Ankunftszeit liegen.',
+     "L'ora di partenza deve essere successiva a quella di arrivo."),
+    ('Sélectionnez une intervention pour éditer son bon.', 'Select a service call to print its report.',
+     'Seleccione una intervención para generar su parte.', 'Wählen Sie einen Einsatz für den Bericht aus.',
+     'Selezionare un intervento per generarne il rapportino.'),
+    ("Bon d'intervention généré.", 'Service report generated.', 'Parte de intervención generado.',
+     'Einsatzbericht erstellt.', 'Rapportino di intervento generato.'),
+    ("Bon d'intervention généré :\n{dest}\n\nL'ouvrir maintenant ?",
+     'Service report generated:\n{dest}\n\nOpen it now?',
+     'Parte de intervención generado:\n{dest}\n\n¿Abrirlo ahora?',
+     'Einsatzbericht erstellt:\n{dest}\n\nJetzt öffnen?',
+     'Rapportino di intervento generato:\n{dest}\n\nAprirlo ora?'),
+    ("BON D'INTERVENTION N° {num}", 'SERVICE REPORT No. {num}', 'PARTE DE INTERVENCIÓN N.º {num}',
+     'EINSATZBERICHT Nr. {num}', 'RAPPORTINO DI INTERVENTO N. {num}'),
+    ('Intervention du {date}', 'Service call of {date}', 'Intervención del {date}', 'Einsatz vom {date}',
+     'Intervento del {date}'),
+    ('CLIENT', 'CUSTOMER', 'CLIENTE', 'KUNDE', 'CLIENTE'),
+    ('MACHINE', 'MACHINE', 'EQUIPO', 'GERÄT', 'MACCHINA'),
+    ('Contact : {v}', 'Contact: {v}', 'Contacto: {v}', 'Ansprechpartner: {v}', 'Referente: {v}'),
+    ('N° de série : {v}', 'Serial no.: {v}', 'N.º de serie: {v}', 'Seriennr.: {v}', 'N. di serie: {v}'),
+    ("Garantie jusqu'au {date}", 'Warranty until {date}', 'Garantía hasta el {date}', 'Garantie bis {date}',
+     'Garanzia fino al {date}'),
+    ('Garantie terminée le {date}', 'Warranty ended on {date}', 'Garantía terminada el {date}',
+     'Garantie abgelaufen am {date}', 'Garanzia scaduta il {date}'),
+    ('Le technicien', 'The technician', 'El técnico', 'Der Techniker', 'Il tecnico'),
+    ('Le client — « bon pour accord »', 'The customer — “approved”', 'El cliente — «conforme»',
+     'Der Kunde — „einverstanden“', 'Il cliente — «per approvazione»'),
+    ('Nom, date et signature', 'Name, date and signature', 'Nombre, fecha y firma', 'Name, Datum und Unterschrift',
+     'Nome, data e firma'),
 ]
 register_translations(TRANSLATIONS)
 
